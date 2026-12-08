@@ -16,6 +16,7 @@ At [LiveWyer](https://livewyer.io), we believe that solving complex challenges s
   - [Kubernetes Vertical Pod Autoscaler](#kubernetes-vertical-pod-autoscaler)
   - [Kubernetes Autoscaling with Datadog](#kubernetes-autoscaling-with-datadog)
 - [livewyer.io Blog posts](#livewyerio-blog-posts)
+  - [Who Owns Replicas?](#who-owns-replicas)
   - [Istio vs Linkerd vs Cilium](#istio-vs-linkerd-vs-cilium)
   - [Is Istio Ambient worth it?](#is-istio-ambient-worth-it)
   - [LitmusChaos](#litmuschaos)
@@ -82,6 +83,12 @@ A three-part series on scaling Kubernetes workloads with Datadog metrics. The se
 ## livewyer.io Blog posts
 
 These posts are carefully curated to provide practical examples and insights into the topics we explored. Whether you're looking for inspiration, learning, or contributing, this list serves as a hub for developers to dive deeper into the ideas and technologies covered in our writings.
+
+### Who Owns Replicas?
+
+(2026) Argo CD and the HPA fighting over `spec.replicas`, rebuilt from Spotify's 29th September 2026 outage on a local kind cluster.
+
+[[Blog]](https://livewyer.io/blog/who-owns-replicas-lessons-from-spotifys-login-outage/) | [[Code]](blog/gitops-hpa-replicas/)
 
 ### Istio vs Linkerd vs Cilium
 

@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: login
+spec:
+  # Rendered from the HPA's minimum, as many charts do
+  replicas: 2
+  strategy:
+    canary: {}
+  selector:
+    matchLabels:
+      app: login
+  template:
+    metadata:
+      labels:
+        app: login
+    spec:
+      containers:
+        - name: login
+          image: busybox:1.37
+          # Burns CPU so the HPA always wants the maximum
+          command: ["sh", "-c", "while true; do :; done"]
+          resources:
+            requests:
+              cpu: 20m
+            limits:
+              cpu: 50m
