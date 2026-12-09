@@ -13,6 +13,12 @@ It rebuilds the conflict behind Spotify's 29th September 2026 outage: Argo CD an
 - [Demo 2 - RespectIgnoreDifferences](#demo-2---respectignoredifferences)
 - [Demo 3 - Migrating to a Rollout With a Deployment-Only Rule](#demo-3---migrating-to-a-rollout-with-a-deployment-only-rule)
 - [Demo 4 - Covering the Rollout](#demo-4---covering-the-rollout)
+- [Demo 5 - Ignoring What the HPA Owns](#demo-5---ignoring-what-the-hpa-owns)
+- [Demo 6 - Keeping the Old Deployment Serving](#demo-6---keeping-the-old-deployment-serving)
+- [Demo 7 - Adopting the Deployment With workloadRef](#demo-7---adopting-the-deployment-with-workloadref)
+- [Demo 8 - Refusing Replica Decreases](#demo-8---refusing-replica-decreases)
+- [Demo 9 - A Sync Window as a Kill Switch](#demo-9---a-sync-window-as-a-kill-switch)
+- [Detection: What kube-state-metrics Shows](#detection-what-kube-state-metrics-shows)
 - [Clean up](#clean-up)
 - [Things We Hit Along the Way](#things-we-hit-along-the-way)
 
@@ -140,6 +146,126 @@ kubectl apply -f argocd/4-rollout-ignored.yaml
 - **No more resets.** Argo CD reported the `Application` as `Synced`, and the `Rollout` stayed at 6 for the six and a half minutes we watched, past the 300-second self-heal cap.
 - **The cutover still dropped capacity.** All six `Deployment` pods stopped at once, nothing was running for a few seconds, and the `Rollout` started from 2. The HPA had it back at 6 after about 40 seconds. The ignore rules cannot prevent this, because the `Rollout` is a new object; the old workload has to keep serving until the new one has scaled up.
 
+## Demo 5 - Ignoring What the HPA Owns
+
+Demos 3 and 4 key the ignore rule on the workload kind. The fifth `Application` keys it on the field's owner instead: it ignores every field which `kube-controller-manager`, the process the HPA runs in, last wrote, whatever the kind.
+
+```yaml
+ignoreDifferences:
+  - group: "*"
+    kind: "*"
+    managedFieldsManagers:
+      - kube-controller-manager
+```
+
+Start from the `Deployment`, wait for 6 replicas, then migrate:
+
+```bash
+kubectl apply -f argocd/2-deployment-respect.yaml
+# wait for 6 replicas
+kubectl apply -f argocd/5-rollout-owner-ignored.yaml
+```
+
+**What we saw:**
+
+- **No resets, with no rule naming `Rollout`.** The `Rollout` stayed at 6 for the eight minutes we watched, past the 300-second self-heal cap, and Argo CD reported the `Application` as `Synced`.
+- **The cutover still dropped capacity.** Nothing was serving for about five seconds, 2 pods until around 38 seconds, and 6 after 53.
+
+## Demo 6 - Keeping the Old Deployment Serving
+
+The capacity drop in demos 3 to 5 comes from Argo CD pruning the `Deployment` in the same sync which creates the `Rollout`. The sixth `Application` deploys the same `Deployment` with the `argocd.argoproj.io/sync-options: Prune=false` annotation, so it is left running when it leaves git:
+
+```bash
+kubectl apply -f argocd/6-deployment-keep.yaml
+# wait for 6 replicas
+kubectl apply -f argocd/5-rollout-owner-ignored.yaml
+```
+
+**What we saw:**
+
+- **No drop at all.** The `Deployment` kept its 6 pods, the `Rollout` reached 6 within 23 seconds, and the serving count never fell below 6 across two runs. Argo CD reported the `Application` as `Synced`, with the `Deployment` marked `PruneSkipped`.
+- **Removing the old workload is a separate step.** Once the `Rollout` was at 6, deleting the `Deployment` by hand took the serving count from 12 to 6.
+
+```bash
+kubectl -n login delete deployment login
+```
+
+## Demo 7 - Adopting the Deployment With workloadRef
+
+Argo Rollouts can reference an existing `Deployment` with `spec.workloadRef` and scale it down as the `Rollout` comes up. The seventh `Application` keeps the `Deployment` in git and adds a `Rollout` with `scaleDown: progressively`:
+
+```bash
+kubectl apply -f argocd/2-deployment-respect.yaml
+# wait for 6 replicas
+kubectl apply -f argocd/7-rollout-workloadref.yaml
+```
+
+**What we saw:** within three seconds the Rollouts controller had scaled the `Deployment` down, and the serving count fell to 4 in one run and 2 in another, with 6 back after about 40 seconds. `progressively` keeps the `Deployment` at the `Rollout`'s desired count minus its available pods, and the `Rollout`'s desired count starts from the manifest's 2. The handover protects the number the `Rollout` starts with, not the number the old workload was running.
+
+## Demo 8 - Refusing Replica Decreases
+
+[`policy/replicas-guard.yaml`](policy/replicas-guard.yaml) is a `ValidatingAdmissionPolicy` which refuses any update that lowers `spec.replicas` on a `Deployment` or `Rollout` in a namespace labelled `replicas-guard=on`. It matches the `deployments` and `rollouts` resources but not their `/scale` subresource, which is how the HPA scales them, so the autoscaler is unaffected.
+
+```bash
+kubectl apply -f argocd/2-deployment-respect.yaml
+# wait for 6 replicas
+kubectl label ns login replicas-guard=on
+kubectl apply -f policy/replicas-guard.yaml
+kubectl apply -f argocd/3-rollout.yaml
+```
+
+**What we saw:**
+
+- **A direct scale-down was refused, and `kubectl scale` was not.** Patching `spec.replicas` from 6 to 2 was denied; scaling through the subresource to 5 went through.
+- **Argo CD's reset was refused, loudly.** The HPA scaled the `Rollout` to 6 and it stayed there. The `Application` went `OutOfSync` with a `SyncError` condition naming the policy and the requester:
+
+  ```text
+  rollouts.argoproj.io "login" is forbidden: ValidatingAdmissionPolicy 'replicas-guard' with binding 'replicas-guard' denied request: spec.replicas may only be lowered by the autoscaler: 6 -> 2 requested by system:serviceaccount:argocd:argocd-application-controller
+  ```
+
+- **The cutover was not covered.** The policy only checks updates, so creating the `Rollout` at 2 and pruning the `Deployment` went through as in demo 3.
+
+Clean up before the next demo:
+
+```bash
+kubectl delete -f policy/replicas-guard.yaml
+kubectl label ns login replicas-guard-
+```
+
+## Demo 9 - A Sync Window as a Kill Switch
+
+With demo 3's `Application` resetting the `Rollout`, add a deny sync window to the project. Manual syncs stay allowed:
+
+```bash
+argocd proj windows add default --core \
+--kind deny --schedule "* * * * *" --duration 1h \
+--applications login --manual-sync \
+--description "incident kill switch"
+```
+
+**What we saw:**
+
+- **The resets stopped.** The `Rollout` stayed at 6 for the seven minutes we watched.
+- **A manual sync still re-applied the fault.** `argocd app sync login --core` went through during the window and set the `Rollout` back to 2. The window pauses automation; it does not make the manifest safe to sync.
+
+Remove the window afterwards:
+
+```bash
+argocd proj windows delete default 0 --core
+```
+
+## Detection: What kube-state-metrics Shows
+
+We installed kube-state-metrics (chart `9.1.1`, app `2.20.0`) and read its metrics during a demo 1 reset:
+
+```bash
+helm install ksm prometheus-community/kube-state-metrics -n kube-system
+kubectl get --raw /api/v1/namespaces/kube-system/services/ksm-kube-state-metrics:8080/proxy/metrics \
+| grep -E 'kube_(horizontalpodautoscaler_status_desired_replicas|deployment_spec_replicas)\{.*namespace="login"'
+```
+
+**What we saw:** straight after the reset, `kube_deployment_spec_replicas` was 2 and `kube_horizontalpodautoscaler_status_desired_replicas` was 6. Three seconds later both read 4, because the HPA had recalculated from the 2 pods it could see, and they agreed from then on. An alert on "the HPA wants more than the workload has, for N minutes" would not have fired. The events were more useful: every change the HPA makes comes with a `SuccessfulRescale` event, and the reset produced a `Scaled down replica set` event with no `SuccessfulRescale` beside it.
+
 ## Clean up
 
 ```bash
@@ -151,3 +277,5 @@ kind delete cluster --name replicas-demo
 - **A raw sync operation skips the app's sync options.** The `argocd` CLI and automated syncs copy the `Application`'s sync options into the sync operation. When we triggered a sync by writing `operation` on the `Application` directly, without `syncOptions`, `RespectIgnoreDifferences` did not apply and the `Deployment` dropped to 2. Custom tooling which starts syncs through the API needs to pass the options itself.
 - **New pods have no metrics for the first 30 to 40 seconds.** The HPA logs `FailedGetResourceMetric` until metrics-server has a sample, so a workload reset to its minimum takes longer to recover than the 15-second HPA loop suggests.
 - **The self-heal backoff is configurable.** The application controller's `--self-heal-backoff-timeout-seconds`, `--self-heal-backoff-factor`, and `--self-heal-backoff-cap-seconds` flags set the 2, 3, and 300 defaults.
+- **Count serving pods, not running ones.** The demo workload ignores `SIGTERM`, so a deleted pod stays `Running` and `1/1` for its 30-second grace period. Our first cutover measurements counted those pods and made the drop look smaller than it was; filter out pods with a `deletionTimestamp`, or read the controllers' ready counts.
+- **Reset between demos.** Demo 7 leaves the `Deployment` at 0 replicas, the ignore rule stops Argo CD restoring it, and an HPA does not scale a workload which is at 0. Delete the `Application` and the `login` namespace before starting another demo.
