@@ -19,6 +19,7 @@ It rebuilds the conflict behind Spotify's 29th September 2026 outage: Argo CD an
 - [Demo 8 - Refusing Replica Decreases](#demo-8---refusing-replica-decreases)
 - [Demo 9 - A Sync Window as a Kill Switch](#demo-9---a-sync-window-as-a-kill-switch)
 - [Demo 10 - Taking a Workload off the HPA](#demo-10---taking-a-workload-off-the-hpa)
+- [Demo 11 - Removing replicas from the Manifest](#demo-11---removing-replicas-from-the-manifest)
 - [Detection: What kube-state-metrics Shows](#detection-what-kube-state-metrics-shows)
 - [Clean up](#clean-up)
 - [Things We Hit Along the Way](#things-we-hit-along-the-way)
@@ -290,6 +291,50 @@ kubectl -n login scale deploy login --replicas=5
 - **The new count in git was never applied.** Argo CD pruned the HPA, but the `Deployment` stayed at 6 for the six minutes we watched, with `kube-controller-manager` still owning `replicas`. The `Application` reported `Synced` throughout, because the ignored field was the only difference.
 - **One manual scale handed the field back.** After `kubectl scale --replicas=3`, the `scale` entry named `kubectl`. Scaling to 5 was reset to 3 by self-heal within five seconds, and `argocd-controller` became the owner of `replicas`.
 - **The same happens with a commit.** We also removed the HPA and changed `replicas` in two commits to the same path instead of switching paths. Each commit left the `Deployment` at 6 and Argo CD did not start a sync for either; after one `kubectl scale`, the next commit's count was applied.
+
+## Demo 11 - Removing replicas from the Manifest
+
+The Kubernetes documentation recommends leaving `spec.replicas` out of the manifest once an HPA owns it, and `helm create` already does this when autoscaling is on. [`apps/deployment-hpa-owned/`](apps/deployment-hpa-owned/) is the same workload without `replicas`. The question is what happens to a running `Deployment` on the commit which removes the field.
+
+Argo CD applies client-side by default, and client-side apply records what it sent in the `kubectl.kubernetes.io/last-applied-configuration` annotation. A field which is in that annotation but not in the new manifest is deleted, and a `Deployment` without `replicas` defaults to 1.
+
+Each variant starts from a fresh `login` namespace at 6 replicas, switches the `Application` to the new path, waits, and then syncs as any unrelated change would:
+
+```bash
+kubectl apply -f argocd/1-deployment.yaml            # wait for 6 replicas
+kubectl apply -f argocd/11-deployment-hpa-owned.yaml
+argocd app sync login --core
+```
+
+The variants:
+
+- **Ignore rule kept:** [`11-deployment-hpa-owned.yaml`](argocd/11-deployment-hpa-owned.yaml), starting from Demo 1.
+- **Ignore rule kept, with `RespectIgnoreDifferences`:** [`11-deployment-hpa-owned-respect.yaml`](argocd/11-deployment-hpa-owned-respect.yaml), starting from Demo 2.
+- **Ignore rule dropped in the same change:** [`11-deployment-hpa-owned-no-rule.yaml`](argocd/11-deployment-hpa-owned-no-rule.yaml), starting from Demo 1.
+- **The rule dropped after the `RespectIgnoreDifferences` step:** the `-respect` variant, a sync, then the `-no-rule` variant.
+- **Server-side apply:** [`11-deployment-hpa-owned-ssa.yaml`](argocd/11-deployment-hpa-owned-ssa.yaml) drops the rule and adds `ServerSideApply=true`, starting from Demo 1.
+- **The annotation stripped by hand first:** remove `replicas` from the last-applied annotation, then apply the `-no-rule` variant, starting from Demo 1:
+
+  ```bash
+  la=$(kubectl -n login get deploy login \
+  -o jsonpath='{.metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}' \
+  | jq -c 'del(.spec.replicas)')
+  kubectl -n login annotate deploy login --overwrite \
+  kubectl.kubernetes.io/last-applied-configuration="$la"
+  ```
+
+**What we saw** (one run of each):
+
+- **Ignore rule kept:** nothing happened for the two and a half minutes we watched, because the only difference was the ignored field, and the annotation still held `replicas: 2`. The next sync took the `Deployment` from 6 to 1, lower than Demo 1's reset to 2, and the HPA needed about 40 seconds to get back to 6.
+- **With `RespectIgnoreDifferences`:** no drop. The sync wrote the live count into the annotation, which then held `replicas: 6`.
+- **Rule dropped in the same change:** the `Application` went `OutOfSync` at once, and the automated sync took the `Deployment` from 6 to 1 within two seconds. The HPA took about 45 seconds to recover.
+- **Rule dropped after the `RespectIgnoreDifferences` step:** 6 to 1 again, because the annotation still held `replicas`. Recovery took about 40 seconds.
+- **Server-side apply:** no drop through the switch or the sync. The sync removed the last-applied annotation, and afterwards `kube-controller-manager` (through the `scale` subresource) was the only manager of `replicas`.
+- **Annotation stripped by hand:** no drop through the switch or the sync.
+
+```text
+Scaled down replica set login-67459bfd7f from 6 to 1
+```
 
 ## Detection: What kube-state-metrics Shows
 
