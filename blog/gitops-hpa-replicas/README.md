@@ -121,7 +121,7 @@ kubectl apply -f argocd/3-rollout.yaml
 **What we saw:**
 
 - **The cutover dropped capacity.** Argo CD pruned the `Deployment`, all six of its pods stopped at once, nothing was running for a few seconds, and the new `Rollout` started from the manifest's 2. With no CPU metrics yet for the new pods, the HPA needed about a minute to get back to 6. `RespectIgnoreDifferences` was set, but Argo CD only applies it to resources which already exist.
-- **Self-heal then fought the HPA.** Less than 30 seconds after the HPA reached 6, Argo CD's self-heal reset the `Rollout` to 2. It kept doing so, 54 seconds later, then 162, then every 300 seconds, which matches the application controller's default self-heal backoff (2 seconds, tripling each time, capped at 300). Each reset left 2 pods serving for around 20 seconds.
+- **Self-heal then fought the HPA.** About 30 seconds after the HPA reached 6, Argo CD's self-heal reset the `Rollout` to 2. It kept doing so, 54 seconds later, then 162, then every 300 seconds, which matches the application controller's default self-heal backoff (2 seconds, tripling each time, capped at 300). Each reset left 2 pods serving for around 20 seconds.
 
 To see who wrote the field, check `managedFields` straight after a reset:
 
