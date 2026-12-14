@@ -18,6 +18,7 @@ It rebuilds the conflict behind Spotify's 29th September 2026 outage: Argo CD an
 - [Demo 7 - Adopting the Deployment With workloadRef](#demo-7---adopting-the-deployment-with-workloadref)
 - [Demo 8 - Refusing Replica Decreases](#demo-8---refusing-replica-decreases)
 - [Demo 9 - A Sync Window as a Kill Switch](#demo-9---a-sync-window-as-a-kill-switch)
+- [Demo 10 - Taking a Workload off the HPA](#demo-10---taking-a-workload-off-the-hpa)
 - [Detection: What kube-state-metrics Shows](#detection-what-kube-state-metrics-shows)
 - [Clean up](#clean-up)
 - [Things We Hit Along the Way](#things-we-hit-along-the-way)
@@ -253,6 +254,42 @@ Remove the window afterwards:
 ```bash
 argocd proj windows delete default 0 --core
 ```
+
+## Demo 10 - Taking a Workload off the HPA
+
+Demo 5's rule ignores whatever `kube-controller-manager` last wrote. That ownership does not move when the HPA is deleted, so a workload taken off the HPA keeps ignoring `replicas` until something else writes the field.
+
+Start from a fresh `login` namespace with the owner rule on the `Deployment`, and wait for 6 replicas:
+
+```bash
+kubectl apply -f argocd/10-deployment-owner-ignored.yaml
+```
+
+Then point the `Application` at [`apps/deployment-no-hpa/`](apps/deployment-no-hpa/), which has no HPA and sets `replicas: 3`:
+
+```bash
+kubectl apply -f argocd/10-deployment-hpa-removed.yaml
+```
+
+Check who last wrote `replicas` through the `scale` subresource:
+
+```bash
+kubectl -n login get deploy login --show-managed-fields \
+-o jsonpath='{.metadata.managedFields[?(@.subresource=="scale")].manager}'
+```
+
+Hand the field back with one manual scale, then drift it to check that Argo CD now enforces git:
+
+```bash
+kubectl -n login scale deploy login --replicas=3
+kubectl -n login scale deploy login --replicas=5
+```
+
+**What we saw:**
+
+- **The new count in git was never applied.** Argo CD pruned the HPA, but the `Deployment` stayed at 6 for the six minutes we watched, with `kube-controller-manager` still owning `replicas`. The `Application` reported `Synced` throughout, because the ignored field was the only difference.
+- **One manual scale handed the field back.** After `kubectl scale --replicas=3`, the `scale` entry named `kubectl`. Scaling to 5 was reset to 3 by self-heal within five seconds, and `argocd-controller` became the owner of `replicas`.
+- **The same happens with a commit.** We also removed the HPA and changed `replicas` in two commits to the same path instead of switching paths. Each commit left the `Deployment` at 6 and Argo CD did not start a sync for either; after one `kubectl scale`, the next commit's count was applied.
 
 ## Detection: What kube-state-metrics Shows
 
