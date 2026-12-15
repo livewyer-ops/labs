@@ -28,7 +28,7 @@ It rebuilds the conflict behind Spotify's 29th September 2026 outage: Argo CD an
 
 This demo was tested with kind `v0.32.0` (Kubernetes `v1.36.1`), Argo CD `v3.6.4` (chart `10.20.6`), Argo Rollouts `v1.10.2` (chart `2.43.12`), and metrics-server `0.9.0` (chart `3.14.0`). Everything runs on a laptop; the cluster used about 2 GB of memory.
 
-You also need `kubectl`, `helm`, and the [`argocd` CLI](https://argo-cd.readthedocs.io/en/stable/cli_installation/).
+You also need `kubectl`, `helm`, `jq` (for one variant of Demo 11), and the [`argocd` CLI](https://argo-cd.readthedocs.io/en/stable/cli_installation/).
 
 ### Create a Cluster
 
@@ -341,7 +341,8 @@ Scaled down replica set login-67459bfd7f from 6 to 1
 We installed kube-state-metrics (chart `9.1.1`, app `2.20.0`) and read its metrics during a demo 1 reset:
 
 ```bash
-helm install ksm prometheus-community/kube-state-metrics -n kube-system
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install ksm prometheus-community/kube-state-metrics -n kube-system --version 9.1.1
 kubectl get --raw /api/v1/namespaces/kube-system/services/ksm-kube-state-metrics:8080/proxy/metrics \
 | grep -E 'kube_(horizontalpodautoscaler_status_desired_replicas|deployment_spec_replicas)\{.*namespace="login"'
 ```
