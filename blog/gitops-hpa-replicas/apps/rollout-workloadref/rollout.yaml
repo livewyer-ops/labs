@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: login
+spec:
+  # Rendered from the HPA's minimum, as many charts do
+  replicas: 2
+  strategy:
+    canary: {}
+  selector:
+    matchLabels:
+      app: login
+  # Takes the pod template from the Deployment and scales it down
+  # as the Rollout's own pods become available
+  workloadRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: login
+    scaleDown: progressively

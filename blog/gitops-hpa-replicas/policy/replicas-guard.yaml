@@ -1,0 +1,39 @@
+# Refuses any update which lowers spec.replicas on a Deployment or Rollout
+# in a namespace labelled replicas-guard=on. The HPA scales through the
+# /scale subresource, which these rules do not match, so it is unaffected.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: replicas-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["deployments"]
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["UPDATE"]
+        resources: ["rollouts"]
+  validations:
+    - expression: >-
+        !has(oldObject.spec.replicas) || !has(object.spec.replicas) ||
+        object.spec.replicas >= oldObject.spec.replicas
+      messageExpression: >-
+        "spec.replicas may only be lowered by the autoscaler: " +
+        string(oldObject.spec.replicas) + " -> " + string(object.spec.replicas) +
+        " requested by " + request.userInfo.username
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: replicas-guard
+spec:
+  policyName: replicas-guard
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        replicas-guard: "on"

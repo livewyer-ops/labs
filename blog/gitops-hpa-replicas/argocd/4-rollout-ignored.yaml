@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: login
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/livewyer-ops/labs.git
+    targetRevision: main
+    path: blog/gitops-hpa-replicas/apps/rollout
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: login
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
