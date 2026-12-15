@@ -17,6 +17,7 @@ At [LiveWyer](https://livewyer.io), we believe that solving complex challenges s
   - [Kubernetes Autoscaling with Datadog](#kubernetes-autoscaling-with-datadog)
 - [livewyer.io Blog posts](#livewyerio-blog-posts)
   - [Who Owns Replicas?](#who-owns-replicas)
+  - [[K]inference](#kinference)
   - [Istio vs Linkerd vs Cilium](#istio-vs-linkerd-vs-cilium)
   - [Is Istio Ambient worth it?](#is-istio-ambient-worth-it)
   - [LitmusChaos](#litmuschaos)
@@ -89,6 +90,12 @@ These posts are carefully curated to provide practical examples and insights int
 (2026) Argo CD and the HPA fighting over `spec.replicas`, rebuilt from Spotify's 29th September 2026 outage on a local kind cluster.
 
 [[Blog]](https://livewyer.io/blog/who-owns-replicas-lessons-from-spotifys-login-outage/) | [[Code]](blog/gitops-hpa-replicas/)
+
+### [K]inference
+
+(2026) Test [K]inference, an inference control plane for vLLM, as a shared GPU platform: KV-cache-aware routing, a PII residency policy, a noisy neighbour, and a restart under load.
+
+[[Blog]](https://livewyer.io/blog/kinference-puts-inference-policy-in-yaml-but-who-writes-it/) | [[Code]](./blog/kinference-alpha/)
 
 ### Istio vs Linkerd vs Cilium
 
